@@ -37,6 +37,12 @@
     let selectedProvince = null;
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const provinceUrl = url => `${url}${url.includes('?') ? '&' : '?'}province=${encodeURIComponent(selectedProvince)}`;
+    const attendeeViewStorageKey = () => `camfed-user-open-attendees:${selectedProvince || ''}`;
+    function setAttendeeViewOpen(eventId, open) {
+      const openIds = new Set(JSON.parse(localStorage.getItem(attendeeViewStorageKey()) || '[]').map(Number));
+      if (open) openIds.add(Number(eventId)); else openIds.delete(Number(eventId));
+      localStorage.setItem(attendeeViewStorageKey(), JSON.stringify([...openIds]));
+    }
 
     async function api(url, options = {}) {
       const response = await fetch(url, options);
@@ -62,6 +68,7 @@
     function eventCard(event) {
       const card = document.createElement('article');
       card.className = 'event-card';
+      card.dataset.eventId = event.id;
       const expiry = Date.parse(event.registration_expires_at || new Date(Date.parse(event.created_at) + 2 * 60 * 60 * 1000));
       const isExpired = Date.now() >= expiry;
       const link = `${location.origin}/register/${encodeURIComponent(event.slug)}`;
@@ -124,13 +131,18 @@
         $('events').replaceChildren();
         if (!events.length) $('events').innerHTML = '<p>No events yet for this province.</p>';
         events.forEach(event => $('events').appendChild(eventCard(event)));
+        const openIds = JSON.parse(localStorage.getItem(attendeeViewStorageKey()) || '[]');
+        openIds.filter(id => events.some(event => Number(event.id) === Number(id))).forEach(id => {
+          const card = $('events').querySelector(`[data-event-id="${Number(id)}"]`);
+          if (card) showAttendees(Number(id), card, true);
+        });
       } catch (error) { $('pageMessage').className = 'message error'; $('pageMessage').textContent = error.message; }
     }
 
-    async function showAttendees(eventId, card) {
+    async function showAttendees(eventId, card, restore = false) {
       const panel = card.querySelector('.attendee-list');
       const button = card.querySelector('.view-attendees');
-      if (!panel.hidden) { panel.hidden = true; panel.replaceChildren(); button.textContent = 'View Attendees'; return; }
+      if (!panel.hidden) { panel.hidden = true; panel.replaceChildren(); button.textContent = 'View Attendees'; setAttendeeViewOpen(eventId, false); return; }
       button.disabled = true;
       try {
         const result = await api(provinceUrl(`/api/user/events/${eventId}/attendees`));
@@ -146,7 +158,8 @@
         }
         panel.hidden = false;
         button.textContent = 'Close Attendees';
-      } catch (error) { alert(error.message); }
+        setAttendeeViewOpen(eventId, true);
+      } catch (error) { if (restore) setAttendeeViewOpen(eventId, false); else alert(error.message); }
       finally { button.disabled = false; }
     }
 
