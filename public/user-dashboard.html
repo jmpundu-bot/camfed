@@ -78,7 +78,7 @@
         <p><strong>${Number(event.attendee_count) || 0}</strong> attendees</p>
         <p><strong>Registration link:</strong> <a href="/register/${encodeURIComponent(event.slug)}" target="_blank" rel="noopener"><code>${esc(link)}</code></a></p>
         <p><strong>Expires:</strong> ${Number.isFinite(expiry) ? esc(new Date(expiry).toLocaleString()) : 'Unknown'} · <strong>Status:</strong> ${isExpired ? 'Expired' : 'Open'}</p>
-        <p class="event-actions"><button type="button" class="copy-link">Copy Link</button> <button type="button" class="view-attendees">View Attendees</button> <button type="button" class="download-qr">Download QR Code (PDF)</button> <button type="button" class="download-pdf">Download PDF</button> <button type="button" class="download-csv">Download CSV</button> <button type="button" class="download-eprf">Download EPRF</button></p>
+        <p class="event-actions"><button type="button" class="copy-link">Copy Link</button> <button type="button" class="view-attendees">View Attendees</button> <button type="button" class="download-qr">Download QR Code (PDF)</button> <button type="button" class="download-pdf">Download Register</button> <button type="button" class="download-csv">Download CSV</button> <button type="button" class="download-eprf">Download EPRF</button></p>
         <div class="attendee-list" hidden></div>`;
       card.querySelector('.copy-link').addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(link); alert('Registration link copied.'); }
