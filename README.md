@@ -63,6 +63,12 @@ Cleanup runs when the server starts, on incoming requests, and once every 24 hou
 
 Set `DATABASE_URL` to the connection string for the Neon branch used by the deployment. At startup, the app creates the `camfed_events` and `camfed_attendees` tables and indexes if they do not exist. If those tables are empty and a local `data/data.json` file exists, its event and attendee records are imported once. New event and attendee changes are written directly to Neon Postgres. Uploaded signature and photo bytes are stored in Neon Object Storage; their object keys are kept on each attendee row. The `/api/test` endpoint checks both the database and object storage connections.
 
+### Keeping Neon available
+
+The app uses Neon's HTTP serverless driver, which opens a request for each query and lets Neon wake an idle compute when a query arrives. It does not hold a database socket open, so a socket keep-alive or application timer cannot reliably prevent sleep on Vercel. Database schema initialization retries transient failures and can be retried by later requests if the initial attempt fails.
+
+To keep the compute continuously active, disable **Scale to zero** for the production branch's compute in the Neon Console (project → branch → **Computes** → **Edit**). Neon only allows disabling scale to zero on paid plans. On the Free plan the compute automatically sleeps after five minutes; on the Scale plan, increase the timeout if continuous activity is not required. Keeping a compute active increases compute usage and requires periodic manual restarts to pick up Neon compute image updates. See [Neon's scale-to-zero guide](https://neon.com/docs/guides/scale-to-zero-guide).
+
 
 ## EPRF document downloads
 

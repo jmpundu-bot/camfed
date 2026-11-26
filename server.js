@@ -272,16 +272,45 @@ async function makeQrPdfBuffer(event, link) {
 
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
-const databaseReady = db.initializeDatabase(loadLegacyData());
+let databaseReady = null;
 let databaseInitializationError = null;
-databaseReady.catch(err => { databaseInitializationError = err; });
+let retentionChecksStarted = false;
+function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+function ensureDatabase() {
+  if (!databaseReady) {
+    databaseReady = (async () => {
+      let lastError;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await db.initializeDatabase(loadLegacyData());
+          databaseInitializationError = null;
+          if (!retentionChecksStarted) {
+            retentionChecksStarted = true;
+            cleanupExpiredAttendees().catch(err => console.error('Initial attendee retention cleanup failed:', err.message));
+            setInterval(() => cleanupExpiredAttendees().catch(err => console.error('Attendee retention check failed:', err.message)), RETENTION_CHECK_INTERVAL_MS).unref();
+          }
+          return;
+        } catch (err) {
+          lastError = err;
+          if (attempt < 2) await wait(500 * (attempt + 1));
+        }
+      }
+      throw lastError;
+    })().catch(err => {
+      databaseInitializationError = err;
+      databaseReady = null;
+      throw err;
+    });
+  }
+  return databaseReady;
+}
 app.use((req, res, next) => {
   // Keep the health endpoint available when database initialization itself
   // fails so deployments can report the actual dependency failure.
   if (req.path === '/api/test') return next();
   // Wait for schema initialization, but keep retention work out of the request
   // path. A transient storage/cleanup failure should not fail every API call.
-  databaseReady.then(() => next(), next);
+  ensureDatabase().then(() => next(), next);
 });
 app.get('/api/test', async (req, res) => {
   if (!process.env.DATABASE_URL?.trim()) {
@@ -836,16 +865,9 @@ let server;
 // Vercel detects and invokes the exported Express app as a serverless function.
 // Local installations still start their own HTTP listener below.
 module.exports = app;
-databaseReady.then(async () => {
-  await cleanupExpiredAttendees().catch(err => console.error('Initial attendee retention cleanup failed:', err.message));
-  setInterval(() => cleanupExpiredAttendees().catch(err => console.error('Attendee retention check failed:', err.message)), RETENTION_CHECK_INTERVAL_MS).unref();
-  if (process.env.VERCEL) return;
+ensureDatabase().catch(err => console.error('Could not initialize Neon database; requests will retry:', err.message));
+if (!process.env.VERCEL) {
   server = app.listen(PORT,()=>{console.log(`CAMFED Attendance System running at http://localhost:${PORT}`);console.log(`Admin: http://localhost:${PORT}/admin`);console.log(`Login username: ${ADMIN_USERNAME}`);console.log(`Login password: ${ADMIN_PASSWORD}`);});
-}).catch(err => {
-  console.error('Could not initialize Neon database:', err.message);
-  // A serverless function can still serve /api/test and report the database
-  // failure. Local mode has no useful listener if initialization failed.
-  if (!process.env.VERCEL) process.exitCode = 1;
-});
+}
 function shutdown(){if (server) server.close(()=>process.exit(0)); else process.exit(0);}
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
