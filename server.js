@@ -362,6 +362,8 @@ app.get('/api/event', async (req, res) => {
 });
 
 app.post('/api/attendees', async (req, res) => {
+  // Record when the submission reached the server, before image uploads or database work.
+  const submittedAt = new Date().toISOString();
   const b = req.body;
   const required = ['fullName','emailAddress','gender','designation','organisation','phoneNumber','nrcNumber','district','mobileRegisteredName','signature','livePhoto'];
   if (required.some(k => !String(b[k] || '').trim())) return res.status(400).json({ error: 'Please complete all required fields.' });
@@ -408,7 +410,7 @@ app.post('/api/attendees', async (req, res) => {
   }
   let attendee;
   try {
-    attendee = await db.createAttendee({ full_name:String(b.fullName).trim(), email_address:email, gender:String(b.gender).trim(), designation:String(b.designation).trim(), organisation:String(b.organisation).trim(), phone_number:phone, nrc_number:nrc, district:String(b.district).trim(), mobile_registered_name:String(b.mobileRegisteredName).trim(), signature_file:signatureFile, photo_file:photoFile, event_id:event.id, latitude, longitude, gps_accuracy_m:Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, gps_captured_at:b.locationCapturedAt ? String(b.locationCapturedAt).slice(0, 40) : null, confirmation_token:confirmationToken, created_at:new Date().toISOString() });
+    attendee = await db.createAttendee({ full_name:String(b.fullName).trim(), email_address:email, gender:String(b.gender).trim(), designation:String(b.designation).trim(), organisation:String(b.organisation).trim(), phone_number:phone, nrc_number:nrc, district:String(b.district).trim(), mobile_registered_name:String(b.mobileRegisteredName).trim(), signature_file:signatureFile, photo_file:photoFile, event_id:event.id, latitude, longitude, gps_accuracy_m:Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, gps_captured_at:b.locationCapturedAt ? String(b.locationCapturedAt).slice(0, 40) : null, confirmation_token:confirmationToken, created_at:submittedAt });
   } catch (e) {
     console.error('Could not save attendee registration:', e);
     for (const filename of [signatureFile, photoFile]) {
@@ -652,9 +654,9 @@ async function makePdf(event,attendees,filePath){
   const logoPath=path.join(PUBLIC_DIR,'images','camfed-logo.png');
 
   // A4 landscape printable width = 842 - 56 = 786 points.
-  // All 12 columns total exactly 786 points, including the live photo.
-  const cols=[22,80,92,34,55,68,50,52,48,65,100,120];
-  const headers=['No.','Full Name','Email Address','Gender','Designation','Organisation','Phone','NRC Number','District','Mobile Name','Signature','Live Photo'];
+  // All 13 columns total exactly 786 points, including the time and live photo.
+  const cols=[22,80,92,34,55,68,50,52,48,65,90,34,96];
+  const headers=['No.','Full Name','Email Address','Gender','Designation','Organisation','Phone','NRC Number','District','Mobile Name','Signature','Time','Live Photo'];
   const tableX=28, pageBottom=535, headerH=20, rowH=21, rowsPerPage=20;
 
   function pageWatermark(){
@@ -701,6 +703,7 @@ async function makePdf(event,attendees,filePath){
       a.district,
       a.mobile_registered_name,
       '',
+      a.created_at ? new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Lusaka',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(a.created_at)) : '',
       ''
     ];
     let x=tableX;
@@ -711,7 +714,7 @@ async function makePdf(event,attendees,filePath){
           try { doc.image(await getStoredImage(a.signature_file),x+4,y+4,{fit:[cols[i]-8,rowH-8],align:'center',valign:'center'}); }
           catch(imageErr) { console.error('Skipping unreadable signature image for attendee',a.id,imageErr.message); }
         }
-      } else if(i===11){
+      } else if(i===12){
         if(a.photo_file) {
           try { doc.image(await getStoredImage(a.photo_file),x+4,y+2,{fit:[cols[i]-8,rowH-4],align:'center',valign:'center'}); }
           catch(imageErr) { console.error('Skipping unreadable live photo for attendee',a.id,imageErr.message); }
