@@ -403,7 +403,7 @@ app.post('/api/attendees', async (req, res) => {
   const email = String(b.emailAddress).trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   const nrc = String(b.nrcNumber).trim();
-  if (!/^(09|07)[0-9]{8}$/.test(phone)) return res.status(400).json({ error: 'Enter a valid Zambian mobile number, e.g. 0971234567.' });
+  if (!/^(?:(?:09|07)[0-9]{8}|057[0-9]{7})$/.test(phone)) return res.status(400).json({ error: 'Enter a valid 10-digit Zambian mobile number, e.g. 0971234567.' });
   if (!/^[0-9]{6}\/[0-9]{2}\/[0-9]$/.test(nrc)) return res.status(400).json({ error: 'Enter NRC in the format 123456/12/1.' });
   // Prevent duplicate registrations for the same event. Phone and NRC are unique identifiers.
   const eventAttendees = await attendeesForEvent(event.id);
