@@ -683,9 +683,9 @@ async function makePdf(event,attendees,filePath){
   const logoPath=path.join(PUBLIC_DIR,'images','camfed-logo.png');
 
   // A4 landscape printable width = 842 - 56 = 786 points.
-  // All 13 columns total exactly 786 points, including the time and live photo.
-  const cols=[22,80,92,34,55,68,50,52,48,65,90,34,96];
-  const headers=['No.','Full Name','Email Address','Gender','Designation','Organisation','Phone','NRC Number','District','Mobile Name','Signature','Time','Live Photo'];
+  // Reclaim a little space from the image columns to fit the full CAT timestamp.
+  const cols=[22,80,92,34,55,68,50,52,48,65,82,54,84];
+  const headers=['No.','Full Name','Email Address','Gender','Designation','Organisation','Phone','NRC Number','District','Mobile Name','Signature','Date/Time','Live Photo'];
   const tableX=28, pageBottom=535, headerH=20, rowH=21, rowsPerPage=20;
 
   function pageWatermark(){
@@ -732,7 +732,7 @@ async function makePdf(event,attendees,filePath){
       a.district,
       a.mobile_registered_name,
       '',
-      a.created_at ? new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Lusaka',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(a.created_at)) : '',
+      a.created_at ? new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Lusaka',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(a.created_at)) : '',
       ''
     ];
     let x=tableX;
@@ -749,7 +749,7 @@ async function makePdf(event,attendees,filePath){
           catch(imageErr) { console.error('Skipping unreadable live photo for attendee',a.id,imageErr.message); }
         }
       } else {
-        fitText(doc,v,x+2,y+5,cols[i]-4,{size:i===1||i===2?5.2:5.5,height:11,align:i===0?'center':'left'});
+        fitText(doc,v,x+2,y+5,cols[i]-4,{size:i===1||i===2?5.2:i===11?4.8:5.5,height:11,align:i===0||i===11?'center':'left'});
       }
       x+=cols[i];
     }
