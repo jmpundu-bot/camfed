@@ -20,6 +20,10 @@ if (fs.existsSync(envPath)) {
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+// Vercel terminates TLS at its edge and forwards the original protocol in
+// X-Forwarded-Proto. Trust its single proxy hop so generated public links use
+// HTTPS (required by camera and geolocation APIs in attendee browsers).
+if (process.env.VERCEL) app.set('trust proxy', 1);
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'ChangeThisPassword123!';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'camfed-local-session-secret-change-me';
@@ -876,7 +880,7 @@ let server;
 module.exports = app;
 ensureDatabase().catch(err => console.error('Could not initialize Neon database; requests will retry:', err.message));
 if (!process.env.VERCEL) {
-  server = app.listen(PORT,()=>{console.log(`CAMFED Attendance System running at http://localhost:${PORT}`);console.log(`Admin: http://localhost:${PORT}/admin`);console.log(`Login username: ${ADMIN_USERNAME}`);console.log(`Login password: ${ADMIN_PASSWORD}`);});
+  server = app.listen(PORT, '0.0.0.0',()=>{console.log(`CAMFED Attendance System listening on port ${PORT} (all network interfaces)`);console.log(`Local: http://localhost:${PORT}/`);console.log(`Admin: http://localhost:${PORT}/admin`);console.log(`Login username: ${ADMIN_USERNAME}`);console.log(`Login password: ${ADMIN_PASSWORD}`);});
 }
 function shutdown(){if (server) server.close(()=>process.exit(0)); else process.exit(0);}
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
