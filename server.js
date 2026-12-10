@@ -304,10 +304,10 @@ function ensureDatabase() {
   }
   return databaseReady;
 }
-app.use((req, res, next) => {
+app.use('/api', (req, res, next) => {
   // Keep the health endpoint available when database initialization itself
   // fails so deployments can report the actual dependency failure.
-  if (req.path === '/api/test') return next();
+  if (req.originalUrl.split('?')[0] === '/api/test') return next();
   // Wait for schema initialization, but keep retention work out of the request
   // path. A transient storage/cleanup failure should not fail every API call.
   ensureDatabase().then(() => next(), next);
@@ -370,11 +370,13 @@ app.get('/admin-login.html', (req,res) => res.redirect('/admin'));
 app.get('/user-login.html', (req,res) => res.redirect('/user'));
 app.get('/user-dashboard.html', (req,res) => res.redirect('/user/dashboard'));
 app.get('/register', async (req, res) => {
-  const event = await db.getLatestEvent();
-  return event ? res.redirect(`/register/${encodeURIComponent(event.slug)}`) : res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
+  // Render the registration shell without waiting for Neon. The page loads
+  // event details from /api/event and can show a retry message if it is slow.
+  return res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
 });
 app.get('/register/:slug', async (req, res) => {
-  if (!await findEventBySlug(req.params.slug)) return res.status(404).sendFile(path.join(PUBLIC_DIR, '404.html'));
+  // Keep the registration page reachable even while the database is waking.
+  // The API remains responsible for validating the event slug.
   res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
 });
 app.use(express.static(PUBLIC_DIR, {
