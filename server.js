@@ -377,7 +377,14 @@ app.get('/register/:slug', async (req, res) => {
   if (!await findEventBySlug(req.params.slug)) return res.status(404).sendFile(path.join(PUBLIC_DIR, '404.html'));
   res.sendFile(path.join(PUBLIC_DIR, 'register.html'));
 });
-app.use(express.static(PUBLIC_DIR));
+app.use(express.static(PUBLIC_DIR, {
+  maxAge: '1d',
+  setHeaders(res, filePath) {
+    // HTML should revalidate so deployments appear promptly; fingerprint-free
+    // assets still get a short browser cache and ETag validation.
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
 
 app.get('/api/event/:slug', async (req, res) => {
   const e = await findEventBySlug(req.params.slug);
