@@ -47,7 +47,7 @@
     async function api(url, options = {}) {
       const response = await fetch(url, options);
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Request failed.');
+      if (!response.ok) { const error = new Error(data.error || 'Request failed.'); error.status = response.status; throw error; }
       return data;
     }
 
@@ -60,8 +60,16 @@
         $('provinceTitle').textContent = `${selectedProvince} Province Attendance`;
         $('userDashboard').hidden = false;
         await loadEvents();
-      } catch {
-        window.location.replace('/user');
+      } catch (error) {
+        if (error.status === 401) return window.location.replace('/user');
+        // Keep the app shell available while Neon recovers. Users can retry the
+        // background data request without reloading the page or losing context.
+        $('userDashboard').hidden = false;
+        $('pageMessage').className = 'message error';
+        $('pageMessage').textContent = 'Dashboard data is temporarily unavailable. Check your connection and retry.';
+        const retry = document.createElement('button');
+        retry.type = 'button'; retry.textContent = 'Retry'; retry.onclick = openDashboard;
+        $('pageMessage').append(' ', retry);
       }
     }
 

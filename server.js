@@ -17,6 +17,8 @@ if (fs.existsSync(envPath)) {
     if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
   }
 }
+// Load cache configuration only after the local .env file has been applied.
+const cache = require('./lib/cache');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -185,6 +187,13 @@ async function removeStoredImage(key) {
   deleteStoredFile(SIG_DIR, key);
 }
 function findEventBySlug(slug) { return db.getEventBySlug(slug); }
+function listEventsCached(province) {
+  return cache.remember(`events:${province}`, 15, () => db.listEvents(province));
+}
+function invalidateEventCaches(province, slug) {
+  if (province) cache.del(`events:${province}`);
+  if (slug) cache.del(`event:${slug}`);
+}
 const DEFAULT_REGISTRATION_HOURS = 2;
 const MAX_REGISTRATION_HOURS = 720; // 30 days
 const PROVINCES = ['Lusaka', 'Western', 'Central', 'Muchinga', 'Luapula', 'Northern', 'Eastern'];
@@ -229,6 +238,7 @@ async function cleanupExpiredAttendees() {
   const cutoff = subtractCalendarMonths(now, ATTENDEE_RETENTION_MONTHS);
   const expired = await db.deleteExpiredAttendees(cutoff);
   if (!expired.length) return 0;
+  for (const province of PROVINCES) invalidateEventCaches(province);
 
   const affectedEventIds = new Set(expired.map(a => Number(a.event_id)));
 
@@ -349,14 +359,15 @@ app.get('/api/test', async (req, res) => {
 app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 app.get('/admin', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin-login.html')));
 app.get('/admin/dashboard', async (req, res) => {
-  if (!await activeAdmin(verifySession(getCookie(req, 'camfed_admin_session')))) return res.redirect('/admin');
+  if (verifySession(getCookie(req, 'camfed_admin_session'))?.role !== 'admin') return res.redirect('/admin');
+  // Deliver the dashboard shell immediately. Its API calls validate the account
+  // and fetch dashboard data asynchronously after the HTML has rendered.
   res.sendFile(path.join(PUBLIC_DIR, 'admin.html'));
 });
 app.get('/user', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'user-login.html')));
 app.get('/user/dashboard', async (req, res) => {
   const identity = verifySession(getCookie(req, 'camfed_user_session'));
   if (identity?.role !== 'user') return res.redirect('/user');
-  if (!await db.getProvincialUser(identity.username)) return res.redirect('/user');
   res.sendFile(path.join(PUBLIC_DIR, 'user-dashboard.html'));
 });
 app.get('/registration-success', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'success.html')));
@@ -393,7 +404,7 @@ app.use(express.static(PUBLIC_DIR, {
 }));
 
 app.get('/api/event/:slug', async (req, res) => {
-  const e = await findEventBySlug(req.params.slug);
+  const e = await cache.remember(`event:${req.params.slug}`, 30, () => findEventBySlug(req.params.slug));
   if (!e) return res.status(404).json({ error: 'Event not found.' });
   res.json({ id:e.id, name:e.name, date:e.date, venue:e.venue, slug:e.slug, expiresAt:new Date(eventExpiryMs(e)).toISOString(), expired:isRegistrationExpired(e) });
 });
@@ -419,11 +430,10 @@ app.post('/api/attendees', async (req, res) => {
   if (!/^(?:(?:09|07)[0-9]{8}|057[0-9]{7})$/.test(phone)) return res.status(400).json({ error: 'Enter a valid 10-digit Zambian mobile number, e.g. 0971234567.' });
   if (!/^[0-9]{6}\/[0-9]{2}\/[0-9]$/.test(nrc)) return res.status(400).json({ error: 'Enter NRC in the format 123456/12/1.' });
   // Prevent duplicate registrations for the same event. Phone and NRC are unique identifiers.
-  const eventAttendees = await attendeesForEvent(event.id);
-  if (eventAttendees.some(a => String(a.phone_number).trim() === phone)) {
+  if (await db.attendeeExists(event.id, 'phone_number', phone)) {
     return res.status(409).json({ error: 'This phone number is already registered for this event. Please check the details or contact the event administrator.' });
   }
-  if (eventAttendees.some(a => String(a.nrc_number).trim().toLowerCase() === nrc.toLowerCase())) {
+  if (await db.attendeeExists(event.id, 'nrc_number', nrc)) {
     return res.status(409).json({ error: 'This NRC number is already registered for this event. Please check the details or contact the event administrator.' });
   }
   // Enforce GPS on the server before saving any signature or attendee details.
@@ -453,6 +463,7 @@ app.post('/api/attendees', async (req, res) => {
   let attendee;
   try {
     attendee = await db.createAttendee({ full_name:String(b.fullName).trim(), email_address:email, gender:String(b.gender).trim(), designation:String(b.designation).trim(), organisation:String(b.organisation).trim(), phone_number:phone, nrc_number:nrc, district:String(b.district).trim(), mobile_registered_name:String(b.mobileRegisteredName).trim(), signature_file:signatureFile, photo_file:photoFile, event_id:event.id, latitude, longitude, gps_accuracy_m:Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, gps_captured_at:b.locationCapturedAt ? String(b.locationCapturedAt).slice(0, 40) : null, confirmation_token:confirmationToken, created_at:submittedAt });
+    invalidateEventCaches(event.province);
   } catch (e) {
     console.error('Could not save attendee registration:', e);
     for (const filename of [signatureFile, photoFile]) {
@@ -592,7 +603,7 @@ app.delete('/api/admin/users/:id', requireAdmin, requirePrimaryAdmin, async (req
 app.get('/api/admin/events', requireAdmin, async (req,res) => {
   const province = provinceForRequest(req);
   if (!province) return res.status(400).json({ error: 'Select a valid province.' });
-  res.json(await db.listEvents(province));
+  res.json(await listEventsCached(province));
 });
 app.post('/api/admin/events', requireAdmin, async (req,res) => {
   const {name,date,venue}=req.body;
@@ -603,6 +614,7 @@ app.post('/api/admin/events', requireAdmin, async (req,res) => {
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_REGISTRATION_HOURS) return res.status(400).json({error:`Registration link validity must be a whole number from 1 to ${MAX_REGISTRATION_HOURS} hours.`});
   const createdAt = new Date();
   const e=await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
+  invalidateEventCaches(province, e.slug);
   const link = `${publicBaseUrl(req)}/register/${e.slug}`;
   res.status(201).json({id:e.id,slug:e.slug,link,expiresAt:e.registration_expires_at,registrationHours:hours,message:`Event created. The registration link will expire in ${hours} hour(s). Share the link or download the QR-code PDF from the event card.`});
 });
@@ -613,6 +625,7 @@ app.patch('/api/admin/events/:id/expiry', requireAdmin, async (req,res) => {
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_REGISTRATION_HOURS) return res.status(400).json({error:`Registration link validity must be a whole number from 1 to ${MAX_REGISTRATION_HOURS} hours.`});
   const event = await db.updateEventExpiry(req.params.id, hours, new Date(Date.now() + hours * 60 * 60 * 1000).toISOString());
   if (!event) return res.status(404).json({error:'Event not found.'});
+  invalidateEventCaches(province, event.slug);
   res.json({id:event.id, registrationHours:hours, expiresAt:event.registration_expires_at, expired:false, message:`Registration link updated. It will expire in ${hours} hour(s) from now.`});
 });
 app.delete('/api/admin/events/:id', requireAdmin, async (req,res) => {
@@ -629,6 +642,7 @@ app.delete('/api/admin/events/:id', requireAdmin, async (req,res) => {
     }
   }
   await db.deleteEvent(eventId);
+  invalidateEventCaches(province, event.slug);
 
   // Remove this event's generated attendance PDF, if one exists.
   const safeSlug = String(event.slug || '').replace(/[^a-z0-9-]/gi, '_');
@@ -681,6 +695,7 @@ app.delete('/api/admin/attendees/:id', requireAdmin, async (req,res) => {
   const owningEvent = existing && await db.getEventById(existing.event_id, province);
   if (!owningEvent) return res.status(404).json({ error: 'Attendee not found in this province.' });
   const a=await db.deleteAttendee(req.params.id); if(!a)return res.status(404).json({error:'Attendee not found.'});
+  invalidateEventCaches(province, owningEvent.slug);
   for(const f of [a.signature_file,a.photo_file]) await removeStoredImage(f);
   res.json({message:'Attendee deleted.'});
 });
@@ -783,7 +798,7 @@ async function makePdf(event,attendees,filePath){
 app.get('/api/admin/events/:id/pdf',requireAdmin,async(req,res)=>{const province=provinceForRequest(req);const e=province&&await db.getEventById(req.params.id,province);if(!e)return res.status(404).json({error:'Event not found in this province.'});const a=await attendeesForEvent(e.id);if(!a.length)return res.status(400).json({error:'No attendee details are available yet, so an attendance PDF cannot be generated.'});const safe=e.slug.replace(/[^a-z0-9-]/gi,'_');const filePath=path.join(PDF_DIR,`${safe}-attendance.pdf`);try{await makePdf(e,a,filePath);res.download(filePath,`${safe}-attendance.pdf`);}catch(err){console.error(err);res.status(500).json({error:'PDF generation failed.'});}});
 
 // Provincial-user API: this namespace accepts only the independent user session.
-app.get('/api/user/events', requireUser, async (req,res) => res.json(await db.listEvents(req.auth.province)));
+app.get('/api/user/events', requireUser, async (req,res) => res.json(await listEventsCached(req.auth.province)));
 app.post('/api/user/events', requireUser, async (req,res) => {
   const {name,date,venue} = req.body;
   const hours = DEFAULT_REGISTRATION_HOURS;
@@ -791,6 +806,7 @@ app.post('/api/user/events', requireUser, async (req,res) => {
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_REGISTRATION_HOURS) return res.status(400).json({error:`Registration link validity must be a whole number from 1 to ${MAX_REGISTRATION_HOURS} hours.`});
   const createdAt = new Date();
   const event = await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province:req.auth.province,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
+  invalidateEventCaches(req.auth.province, event.slug);
   const link = `${publicBaseUrl(req)}/register/${event.slug}`;
   res.status(201).json({id:event.id,slug:event.slug,link,expiresAt:event.registration_expires_at,registrationHours:hours,message:`Event created. The registration link will expire in ${hours} hour(s).`});
 });
@@ -832,6 +848,7 @@ app.delete('/api/user/attendees/:id', requireUser, async (req,res) => {
   if (!event) return res.status(404).json({error:'Attendee not found in your province.'});
   const removed = await db.deleteAttendee(req.params.id);
   if (!removed) return res.status(404).json({error:'Attendee not found.'});
+  invalidateEventCaches(req.auth.province, event.slug);
   for (const file of [removed.signature_file,removed.photo_file]) await removeStoredImage(file);
   res.json({message:'Attendee deleted.'});
 });

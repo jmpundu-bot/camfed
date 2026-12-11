@@ -65,6 +65,12 @@ Cleanup runs when the server starts, on incoming requests, and once every 24 hou
 
 Set `DATABASE_URL` to the connection string for the Neon branch used by the deployment. At startup, the app creates the `camfed_events` and `camfed_attendees` tables and indexes if they do not exist. If those tables are empty and a local `data/data.json` file exists, its event and attendee records are imported once. New event and attendee changes are written directly to Neon Postgres. Uploaded signature and photo bytes are stored in Neon Object Storage; their object keys are kept on each attendee row. The `/api/test` endpoint checks both the database and object storage connections.
 
+### Redis caching
+
+Set `REDIS_REST_URL` and `REDIS_REST_TOKEN` to a managed Redis REST endpoint (for example, Upstash) to enable short-lived caching of event details and province-scoped dashboard summaries. Dashboard summaries expire after 15 seconds; public registration event details expire after 30 seconds. Event creation, expiry changes, attendee registration/deletion, and retention cleanup invalidate affected summaries. Cache reads and writes have a short timeout and fail open to Postgres; Redis is never the source of truth. Do not put attendee personal records, credentials, or private registration details in the cache. When Redis is not configured, the app runs normally against Postgres.
+
+The Neon serverless HTTP driver is designed for serverless requests and does not keep a process-held socket pool. It reuses its initialized query client and relies on Neon's serverless connection handling. Event list queries are province-filtered and use an index; attendee duplicate checks use indexed existence queries instead of downloading every attendee record. Add an index through the existing startup migration for future query patterns rather than loading full tables into each dashboard request.
+
 ### Keeping Neon available
 
 The app uses Neon's HTTP serverless driver, which opens a request for each query and lets Neon wake an idle compute when a query arrives. It does not hold a database socket open, so a socket keep-alive or application timer cannot reliably prevent sleep on Vercel. Database schema initialization retries transient failures and can be retried by later requests if the initial attempt fails.
