@@ -620,7 +620,7 @@ app.post('/api/admin/events', requireAdmin, async (req,res) => {
   if (!String(name||'').trim() || !String(date||'').trim() || !String(venue||'').trim()) return res.status(400).json({error:'Event name, date and venue are required.'});
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_REGISTRATION_HOURS) return res.status(400).json({error:`Registration link validity must be a whole number from 1 to ${MAX_REGISTRATION_HOURS} hours.`});
   const createdAt = new Date();
-  const e=await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
+  const e=await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province,creator_username:req.auth.username,creator_role:req.auth.role,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
   invalidateEventCaches(province, e.slug);
   const link = `${publicBaseUrl(req)}/register/${e.slug}`;
   res.status(201).json({id:e.id,slug:e.slug,link,expiresAt:e.registration_expires_at,registrationHours:hours,message:`Event created. The registration link will expire in ${hours} hour(s). Share the link or download the QR-code PDF from the event card.`});
@@ -812,7 +812,7 @@ app.post('/api/user/events', requireUser, async (req,res) => {
   if (!String(name || '').trim() || !String(date || '').trim() || !String(venue || '').trim()) return res.status(400).json({error:'Event name, date and venue are required.'});
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_REGISTRATION_HOURS) return res.status(400).json({error:`Registration link validity must be a whole number from 1 to ${MAX_REGISTRATION_HOURS} hours.`});
   const createdAt = new Date();
-  const event = await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province:req.auth.province,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
+  const event = await db.createEvent({name:String(name).trim(),date:String(date).trim(),venue:String(venue).trim(),province:req.auth.province,creator_username:req.auth.username,creator_role:req.auth.role,slug:await uniqueSlug(name),created_at:createdAt.toISOString(),registration_hours:hours,registration_expires_at:new Date(createdAt.getTime()+hours*60*60*1000).toISOString()});
   invalidateEventCaches(req.auth.province, event.slug);
   const link = `${publicBaseUrl(req)}/register/${event.slug}`;
   res.status(201).json({id:event.id,slug:event.slug,link,expiresAt:event.registration_expires_at,registrationHours:hours,message:`Event created. The registration link will expire in ${hours} hour(s).`});
