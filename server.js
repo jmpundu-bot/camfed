@@ -197,7 +197,6 @@ function invalidateEventCaches(province, slug) {
 const DEFAULT_REGISTRATION_HOURS = 2;
 const MAX_REGISTRATION_HOURS = 720; // 30 days
 const PROVINCES = ['Lusaka', 'Western', 'Central', 'Muchinga', 'Luapula', 'Northern', 'Eastern'];
-const MIN_PROVINCIAL_USERS_PER_PROVINCE = 4;
 function requestedProvince(value) { return PROVINCES.includes(String(value || '')) ? String(value) : null; }
 function provinceForRequest(req) {
   if (req.auth?.role === 'user') return req.auth.province;
@@ -579,9 +578,6 @@ app.patch('/api/admin/users/:id', requireAdmin, requirePrimaryAdmin, async (req,
   const users = await db.listProvincialUsers();
   const existingUser = users.find(user => user.id === Number(req.params.id));
   if (!existingUser) return res.status(404).json({error:'Provincial user not found.'});
-  if (existingUser.province !== province && users.filter(user => user.province === existingUser.province).length <= MIN_PROVINCIAL_USERS_PER_PROVINCE) {
-    return res.status(409).json({error:`${existingUser.province} must keep at least ${MIN_PROVINCIAL_USERS_PER_PROVINCE} provincial user accounts.`});
-  }
   const duplicate = users.find(user => user.username.toLowerCase() === username.toLowerCase() && user.id !== Number(req.params.id));
   if (duplicate) return res.status(409).json({error:'That username is already in use.'});
   let password_salt = null, password_hash = null;
@@ -594,9 +590,6 @@ app.delete('/api/admin/users/:id', requireAdmin, requirePrimaryAdmin, async (req
   const users = await db.listProvincialUsers();
   const user = users.find(account => account.id === Number(req.params.id));
   if (!user) return res.status(404).json({error:'Provincial user not found.'});
-  if (users.filter(account => account.province === user.province).length <= MIN_PROVINCIAL_USERS_PER_PROVINCE) {
-    return res.status(409).json({error:`${user.province} must keep at least ${MIN_PROVINCIAL_USERS_PER_PROVINCE} provincial user accounts.`});
-  }
   if (!await db.deleteProvincialUser(req.params.id)) return res.status(404).json({error:'Provincial user not found.'});
   res.json({message:'Provincial user deleted.'});
 });
