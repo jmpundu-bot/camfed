@@ -6,7 +6,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>User Dashboard | CAMFED Attendance System</title>
   <link rel="stylesheet" href="/style.css">
-</head>
+<script defer src="/app.js"></script></head>
 <body class="purple-page admin-page user-dashboard-page">
   <main class="container admin-shell">
     <section class="card admin-card">
@@ -45,12 +45,25 @@
     }
 
     async function api(url, options = {}) {
-      const response = await fetch(url, options);
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) { const error = new Error(data.error || 'Request failed.'); error.status = response.status; throw error; }
-      return data;
+      const method = String(options.method || 'GET').toUpperCase();
+      const attempts = method === 'GET' ? 3 : 1;
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        try {
+          const response = await fetch(url, {...options, signal:controller.signal});
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const error = new Error(data.error || 'Request failed.'); error.status = response.status;
+            if (![408,425,429,500,502,503,504].includes(response.status) || attempt === attempts - 1) throw error;
+          } else return data;
+        } catch (error) {
+          if (error.status && ![408,425,429,500,502,503,504].includes(error.status)) throw error;
+          if (attempt === attempts - 1) throw new Error('Connection is slow or unavailable. Check the network and retry.');
+        } finally { clearTimeout(timeout); }
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
     }
-
     async function openDashboard() {
       try {
         currentUser = await api('/api/user/me');

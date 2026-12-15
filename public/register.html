@@ -4,7 +4,7 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>CAMFED Attendance Registration</title>
 <link rel="stylesheet" href="/style.css">
-</head>
+<script defer src="/app.js"></script></head>
 <body class="purple-page">
 <div class="container">
   <div class="card">
@@ -31,7 +31,7 @@
         <div class="photo-actions">
           <button type="button" id="startCamera" class="secondary">Open Camera</button>
           <button type="button" id="capturePhoto" hidden>Capture Photo</button>
-          <button type="button" id="retakePhoto" class="secondary" hidden>Retake Photo</button>
+          <button type="button" id="retakePhoto" class="secondary" hidden>Retake Photo</button><button type="button" id="retryPhotoVerification" class="secondary" hidden>Retry Photo Check</button>
         </div>
         <p id="photoStatus" aria-live="polite">A live photo is required before registration.</p>
       </div>
@@ -45,7 +45,7 @@
 <script>
 const form=document.getElementById('attendanceForm'), canvas=document.getElementById('signaturePad'), ctx=canvas.getContext('2d');
 const message=document.getElementById('message'), submitBtn=document.getElementById('submitBtn');
-let drawing=false, gpsLocation=null, livePhoto=null, photoValidationMessage=null, cameraStream=null, photoCaptureId=0, pathParts=location.pathname.split('/').filter(Boolean), eventSlug=pathParts[0]==='register' ? (pathParts[1] || '') : '';
+let drawing=false, gpsLocation=null, livePhoto=null, photoValidationMessage=null, cameraStream=null, photoCaptureId=0, pendingSubmission=null, pathParts=location.pathname.split('/').filter(Boolean), eventSlug=pathParts[0]==='register' ? (pathParts[1] || '') : '';
 const photoVideo=document.getElementById('photoVideo'), photoCanvas=document.getElementById('photoCanvas'), photoPreview=document.getElementById('photoPreview'), photoStatus=document.getElementById('photoStatus');
 function stopCamera(){if(cameraStream){cameraStream.getTracks().forEach(track=>track.stop());cameraStream=null;}photoVideo.srcObject=null;}
 document.getElementById('startCamera').onclick=async()=>{try{if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera access requires HTTPS or localhost and a supported browser.');stopCamera();cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});photoVideo.srcObject=cameraStream;photoVideo.hidden=false;photoPreview.hidden=true;document.getElementById('capturePhoto').hidden=false;document.getElementById('retakePhoto').hidden=true;photoStatus.textContent='Camera is ready. Position the camera and capture a photo.';}catch(err){photoStatus.textContent='Could not open camera: '+err.message;}};
@@ -53,27 +53,38 @@ function assessPhoto(canvas){const sample=document.createElement('canvas'), w=96
 const faceModelUrl='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 let modernVisionPromise, legacyFaceScriptPromise;
 function faceBoxIsClear(box,score,width,height){return score>=0.65&&box.width>=width*0.12&&box.height>=height*0.15&&box.width*box.height>=width*height*0.035;}
-async function detectWithLegacyFaceSolution(image){
- const version='0.4.1646424915', base=`https://cdn.jsdelivr.net/npm/@mediapipe/face_detection@${version}/`;
- if(!window.FaceDetection){legacyFaceScriptPromise ||= new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=base+'face_detection.js';script.crossOrigin='anonymous';script.onload=resolve;script.onerror=()=>reject(new Error('Could not load compatible face detector'));document.head.appendChild(script);});await legacyFaceScriptPromise;}
- const detector=new window.FaceDetection({locateFile:file=>base+file});detector.setOptions({model:'short',minDetectionConfidence:0.65});
- try{return await new Promise((resolve,reject)=>{detector.onResults(results=>resolve((results.detections||[]).some(d=>faceBoxIsClear(d.boundingBox,d.score?.[0]||0,1,1))));detector.send({image}).catch(reject);});}finally{detector.close();}
-}
+const faceDetectionCdnBases=['https://cdn.jsdelivr.net/npm/@mediapipe/face_detection@0.4.1646424915/','https://unpkg.com/@mediapipe/face_detection@0.4.1646424915/'];
+async function loadLegacyFaceScript(base){if(window.FaceDetection)return;if(legacyFaceScriptPromise)return legacyFaceScriptPromise;legacyFaceScriptPromise=new Promise((resolve,reject)=>{const script=document.createElement('script'),timeout=setTimeout(()=>{script.remove();legacyFaceScriptPromise=undefined;reject(new Error('Face detector download timed out'));},15000);script.src=base+'face_detection.js';script.crossOrigin='anonymous';script.onload=()=>{clearTimeout(timeout);resolve();};script.onerror=()=>{clearTimeout(timeout);script.remove();legacyFaceScriptPromise=undefined;reject(new Error('Could not load compatible face detector'));};document.head.appendChild(script);});return legacyFaceScriptPromise;}
+async function detectWithLegacyFaceSolution(image){let lastError;for(const base of faceDetectionCdnBases){let detector;try{await loadLegacyFaceScript(base);detector=new window.FaceDetection({locateFile:file=>base+file});detector.setOptions({model:'short',minDetectionConfidence:0.65});return await new Promise((resolve,reject)=>{detector.onResults(results=>resolve((results.detections||[]).some(d=>faceBoxIsClear(d.boundingBox,d.score?.[0]||0,1,1))));detector.send({image}).catch(reject);});}catch(error){lastError=error;legacyFaceScriptPromise=undefined;}finally{if(detector)detector.close();}}throw lastError||new Error('Face detector could not be loaded.');}
 window.detectFaceInPhoto=async image=>{
- try{
-  const loadModule=new Function('url','return import(url)');
-  const vision=await (modernVisionPromise ||= loadModule('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs').then(async api=>({api,files:await api.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm')})).catch(err=>{modernVisionPromise=undefined;throw err;}));
-  if(!window.mediaPipeFaceDetector)window.mediaPipeFaceDetector=await vision.api.FaceDetector.createFromOptions(vision.files,{baseOptions:{modelAssetPath:faceModelUrl,delegate:'CPU'},runningMode:'IMAGE',minDetectionConfidence:0.65});
-  return window.mediaPipeFaceDetector.detect(image).detections.some(d=>faceBoxIsClear(d.boundingBox,d.categories?.[0]?.score||0,image.width,image.height));
- }catch(modernError){
-  console.warn('Using compatible face detection fallback:',modernError);
-  const results=await detectWithLegacyFaceSolution(image);
-  return results;
+ let lastError;
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   try{
+    const loadModule=new Function('url','return import(url)');
+    const vision=await (modernVisionPromise ||= (async()=>{let lastError;for(const base of ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/','https://unpkg.com/@mediapipe/tasks-vision@1.2.3/']){try{const api=await Promise.race([loadModule(base+'vision_bundle.mjs'),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Face detector download timed out')),15000))]);const files=await Promise.race([api.FilesetResolver.forVisionTasks(base+'wasm'),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Face detector assets timed out')),15000))]);return {api,files};}catch(error){lastError=error;}}throw lastError;})().catch(err=>{modernVisionPromise=undefined;throw err;}));
+    if(!window.mediaPipeFaceDetector)window.mediaPipeFaceDetector=await vision.api.FaceDetector.createFromOptions(vision.files,{baseOptions:{modelAssetPath:faceModelUrl,delegate:'CPU'},runningMode:'IMAGE',minDetectionConfidence:0.65});
+    return window.mediaPipeFaceDetector.detect(image).detections.some(d=>faceBoxIsClear(d.boundingBox,d.categories?.[0]?.score||0,image.width,image.height));
+   }catch(modernError){
+    console.warn('Using compatible face detection fallback:',modernError);
+    try{return await detectWithLegacyFaceSolution(image);}catch(legacyError){modernVisionPromise=undefined;lastError=legacyError;}
+   }
+  }catch(error){lastError=error;}
+  if(attempt===0)await new Promise(resolve=>setTimeout(resolve,1200));
  }
+ throw lastError||new Error('Face verification is temporarily unavailable.');
 };
-document.getElementById('capturePhoto').onclick=async()=>{if(!cameraStream||!photoVideo.videoWidth){photoStatus.textContent='Camera is not ready yet. Please wait and try again.';return;}const captureId=++photoCaptureId,maxW=900, scale=Math.min(1,maxW/photoVideo.videoWidth);photoCanvas.width=Math.round(photoVideo.videoWidth*scale);photoCanvas.height=Math.round(photoVideo.videoHeight*scale);photoCanvas.getContext('2d').drawImage(photoVideo,0,0,photoCanvas.width,photoCanvas.height);stopCamera();photoVideo.hidden=true;document.getElementById('capturePhoto').hidden=true;document.getElementById('retakePhoto').hidden=false;livePhoto=null;photoValidationMessage=null;photoPreview.hidden=true;if(!assessPhoto(photoCanvas)){photoValidationMessage='This photo is too dark, blurry, or unclear. Please retake it in good lighting and hold the camera steady.';photoStatus.textContent=photoValidationMessage;return;}photoStatus.textContent='Checking that your face is clearly visible…';try{const face=await window.detectFaceInPhoto(photoCanvas);if(captureId!==photoCaptureId)return;if(!face){photoValidationMessage='No clearly visible face was detected. Please retake the photo with your face centered, facing the camera, and closer to it.';photoStatus.textContent=photoValidationMessage;return;}livePhoto=photoCanvas.toDataURL('image/jpeg',0.82);photoPreview.src=livePhoto;photoPreview.hidden=false;photoStatus.textContent='Clear face detected and photo verified. You can retake it or continue.';}catch(err){if(captureId!==photoCaptureId)return;photoValidationMessage='Could not verify the face in this photo. Check your internet connection and retake the photo.';photoStatus.textContent=photoValidationMessage;console.error('Face detection failed:',err);}};
-document.getElementById('retakePhoto').onclick=()=>{photoCaptureId++;livePhoto=null;photoValidationMessage=null;photoPreview.hidden=true;document.getElementById('retakePhoto').hidden=true;document.getElementById('startCamera').click();};
-function getGpsLocation(){const status=document.getElementById('gpsStatus');if(!('geolocation' in navigator)){status.textContent='GPS is unavailable in this browser. Registration cannot proceed without location.';return Promise.resolve(null);}status.textContent='Requesting location permission…';return new Promise(resolve=>navigator.geolocation.getCurrentPosition(pos=>{gpsLocation={latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,locationCapturedAt:new Date(pos.timestamp).toISOString()};status.textContent=`Location captured (accuracy about ${Math.round(pos.coords.accuracy)} metres).`;resolve(gpsLocation);},err=>{gpsLocation=null;status.textContent=err.code===1?'Location permission denied. Please allow location access to register.':'Could not get your location. Check GPS/location settings and try again.';resolve(null);},{enableHighAccuracy:true,timeout:10000,maximumAge:0}));}
+async function verifyCapturedPhoto(captureId){
+ const retryButton=document.getElementById('retryPhotoVerification');retryButton.hidden=true;photoValidationMessage=null;photoStatus.textContent='Checking that your face is clearly visible. This can take a little longer on a slow connection…';
+ try{
+  const face=await Promise.race([window.detectFaceInPhoto(photoCanvas),new Promise((_,reject)=>setTimeout(()=>{modernVisionPromise=undefined;reject(new Error('Face verification timed out'));},35000))]);if(captureId!==photoCaptureId)return;
+  if(!face){photoValidationMessage='No clearly visible face was detected. Please retake the photo with your face centered, facing the camera, and closer to it.';photoStatus.textContent=photoValidationMessage;return;}
+  const uploadCanvas=document.createElement('canvas'),maxWidth=700,scale=Math.min(1,maxWidth/photoCanvas.width);uploadCanvas.width=Math.max(1,Math.round(photoCanvas.width*scale));uploadCanvas.height=Math.max(1,Math.round(photoCanvas.height*scale));uploadCanvas.getContext('2d').drawImage(photoCanvas,0,0,uploadCanvas.width,uploadCanvas.height);livePhoto=uploadCanvas.toDataURL('image/jpeg',0.76);photoPreview.src=livePhoto;photoPreview.hidden=false;photoStatus.textContent='Clear face detected and photo verified. The upload has been compressed for slower connections.';
+ }catch(err){if(captureId!==photoCaptureId)return;photoValidationMessage='Face verification could not connect. Check your connection and retry the check without taking the photo again.';photoStatus.textContent=photoValidationMessage;retryButton.hidden=false;console.error('Face detection failed:',err);}
+}
+document.getElementById('capturePhoto').onclick=async()=>{if(!cameraStream||!photoVideo.videoWidth){photoStatus.textContent='Camera is not ready yet. Please wait and try again.';return;}const captureId=++photoCaptureId,maxW=900,scale=Math.min(1,maxW/photoVideo.videoWidth);photoCanvas.width=Math.round(photoVideo.videoWidth*scale);photoCanvas.height=Math.round(photoVideo.videoHeight*scale);photoCanvas.getContext('2d').drawImage(photoVideo,0,0,photoCanvas.width,photoCanvas.height);stopCamera();photoVideo.hidden=true;document.getElementById('capturePhoto').hidden=true;document.getElementById('retakePhoto').hidden=false;document.getElementById('retryPhotoVerification').hidden=true;livePhoto=null;photoValidationMessage=null;photoPreview.hidden=true;if(!assessPhoto(photoCanvas)){photoValidationMessage='This photo is too dark, blurry, or unclear. Please retake it in good lighting and hold the camera steady.';photoStatus.textContent=photoValidationMessage;return;}await verifyCapturedPhoto(captureId);};
+document.getElementById('retryPhotoVerification').onclick=()=>verifyCapturedPhoto(photoCaptureId);document.getElementById('retakePhoto').onclick=()=>{photoCaptureId++;livePhoto=null;photoValidationMessage=null;photoPreview.hidden=true;document.getElementById('retakePhoto').hidden=true;document.getElementById('retryPhotoVerification').hidden=true;document.getElementById('startCamera').click();};
+function getGpsLocation(){const status=document.getElementById('gpsStatus');if(!('geolocation' in navigator)){status.textContent='GPS is unavailable in this browser. Registration cannot proceed without location.';return Promise.resolve(null);}status.textContent='Requesting location permission…';return new Promise(resolve=>navigator.geolocation.getCurrentPosition(pos=>{gpsLocation={latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,locationCapturedAt:new Date(pos.timestamp).toISOString()};status.textContent=`Location captured (accuracy about ${Math.round(pos.coords.accuracy)} metres).`;resolve(gpsLocation);},err=>{gpsLocation=null;status.textContent=err.code===1?'Location permission denied. Please allow location access to register.':'Could not get your location. Check GPS/location settings and try again.';resolve(null);},{enableHighAccuracy:true,timeout:15000,maximumAge:120000}));}
 function setupCanvas(){ const previous=canvas.width&&canvas.height?canvas.toDataURL():null,r=canvas.getBoundingClientRect(),d=window.devicePixelRatio||1;canvas.width=Math.max(1,Math.round(r.width*d));canvas.height=Math.max(1,Math.round(r.height*d));ctx.setTransform(d,0,0,d,0,0);ctx.lineWidth=2;ctx.lineCap='round';if(previous){const image=new Image();image.onload=()=>ctx.drawImage(image,0,0,canvas.clientWidth,canvas.clientHeight);image.src=previous;} }
 setupCanvas(); window.addEventListener('resize',setupCanvas);
 function point(e){const r=canvas.getBoundingClientRect(); const t=e.touches?.[0]||e; return {x:t.clientX-r.left,y:t.clientY-r.top};}
@@ -85,7 +96,27 @@ document.getElementById('clearSignature').onclick=()=>{ctx.clearRect(0,0,canvas.
 function signatureIsClear(){const {width,height}=canvas, pixels=ctx.getImageData(0,0,width,height).data;let minX=width,minY=height,maxX=-1,maxY=-1,visible=0;for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;if(pixels[i+3]>=160&&(pixels[i]+pixels[i+1]+pixels[i+2])/3<=150){visible++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}}return visible>=Math.max(100,Math.ceil(width*height*0.0004))&&maxX-minX+1>=Math.ceil(width*0.09)&&maxY-minY+1>=Math.ceil(height*0.067);}
 function signatureData(){const output=document.createElement('canvas');output.width=900;output.height=300;output.getContext('2d').drawImage(canvas,0,0,output.width,output.height);return output.toDataURL('image/png');}
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-async function loadEvent(){const box=document.getElementById('eventInfo'),url=eventSlug?`/api/event/${encodeURIComponent(eventSlug)}`:'/api/event';for(let attempt=0;attempt<3;attempt++){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal}),e=await response.json();if(!response.ok)throw new Error(e.error||'Could not load event information.');eventSlug=e.slug;box.innerHTML=`<strong>${escapeHtml(e.name)}</strong><br>Date: ${escapeHtml(e.date)}<br>Venue: ${escapeHtml(e.venue)}`;if(e.expired)closeRegistration('Registration for this event has expired. Please contact the event administrator.');return;}catch(err){if(attempt===2){box.innerHTML='Could not load event information. Check your connection and try again. <button type="button" id="retryEvent">Retry</button>';document.getElementById('retryEvent').onclick=loadEvent;return;}box.textContent='Connection interrupted. Retrying event information…';await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));}finally{clearTimeout(timeout);}}}
+async function loadEvent(){const box=document.getElementById('eventInfo'),url=eventSlug?`/api/event/${encodeURIComponent(eventSlug)}`:'/api/event';for(let attempt=0;attempt<3;attempt++){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal}),e=await response.json();if(!response.ok)throw new Error(e.error||'Could not load event information.');eventSlug=e.slug;box.innerHTML=`<strong>${escapeHtml(e.name)}</strong><br>Date: ${escapeHtml(e.date)}<br>Venue: ${escapeHtml(e.venue)}`;if(e.expired)closeRegistration('Registration for this event has expired. Please contact the event administrator.');return;}catch(err){if(attempt===2){box.innerHTML='Could not load event information. Check your connection and try again. <button type="button" id="retryEvent">Retry</button>';document.getElementById('retryEvent').onclick=loadEvent;return;}box.textContent='Connection interrupted. Retrying event information…';await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));}finally{clearTimeout(timeout);}}}
+async function submitWithRetry(data){
+ const fingerprint=`${eventSlug}|${data.phoneNumber}|${data.nrcNumber}`;
+ if(!pendingSubmission||pendingSubmission.fingerprint!==fingerprint)pendingSubmission={fingerprint,id:crypto.randomUUID()};
+ const body=JSON.stringify({...data,submissionId:pendingSubmission.id}),attempts=3;
+ for(let attempt=0;attempt<attempts;attempt++){
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);
+  try{
+   submitBtn.textContent=attempt===0?'Submitting…':`Connection is slow. Retrying (${attempt+1}/${attempts})…`;
+   const response=await fetch('/api/attendees',{method:'POST',headers:{'Content-Type':'application/json'},body,signal:controller.signal});
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok){const error=new Error(result.error||'Registration could not be saved.');error.status=response.status;if(![408,425,429,500,502,503,504].includes(response.status)){pendingSubmission=null;if(response.status===410)closeRegistration(error.message);throw error;}if(attempt===attempts-1)throw error;}
+   else{pendingSubmission=null;return result;}
+  }catch(error){
+   if(error.status&&![408,425,429,500,502,503,504].includes(error.status))throw error;
+   if(attempt===attempts-1)throw new Error('The connection is still unstable. Your form is kept here; submit again without refreshing to safely check or complete this registration.');
+  }finally{clearTimeout(timeout);}
+  message.className='message';message.textContent='Connection interrupted. Retrying safely; please keep this page open…';
+  await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+ }
+}
 function closeRegistration(reason){Array.from(form.elements).forEach(el=>el.disabled=true);submitBtn.disabled=true;submitBtn.textContent='Registration Closed';message.className='message error';message.textContent=reason;}
 loadEvent();
 form.addEventListener('submit',async e=>{e.preventDefault(); message.textContent=''; if(!form.reportValidity())return; const signature=signatureData();
@@ -95,7 +126,7 @@ form.addEventListener('submit',async e=>{e.preventDefault(); message.textContent
  if(!/^(?:(?:09|07)[0-9]{8}|057[0-9]{7})$/.test(data.phoneNumber)){message.className='message error';message.textContent='Enter a valid 10-digit Zambian mobile number.';return;}
  if(!/^[0-9]{6}\/[0-9]{2}\/[0-9]$/.test(data.nrcNumber)){message.className='message error';message.textContent='Use NRC format 123456/12/1.';return;}
  submitBtn.disabled=true; submitBtn.textContent='Getting location…';
- try{const gps=await getGpsLocation(); if(!gps || !Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)){throw new Error('Registration cannot proceed without your GPS location. Allow location permission and ensure location services are enabled, then try again.');} Object.assign(data,gps); submitBtn.textContent='Submitting...'; const r=await fetch('/api/attendees',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const out=await r.json();if(!r.ok){if(r.status===410)closeRegistration(out.error);throw new Error(out.error);}window.location.href=`/registration-success?event=${encodeURIComponent(document.querySelector('#eventInfo strong')?.textContent||'CAMFED event')}&returnUrl=${encodeURIComponent(window.location.pathname)}`; return;}catch(err){message.className='message error';message.textContent=err.message;}finally{if(submitBtn.textContent!=='Registration Closed'){submitBtn.disabled=false;submitBtn.textContent='Submit Registration';}}
+ try{const gps=await getGpsLocation(); if(!gps || !Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)){throw new Error('Registration cannot proceed without your GPS location. Allow location permission and ensure location services are enabled, then try again.');} Object.assign(data,gps); submitBtn.textContent='Submitting...'; const out=await submitWithRetry(data);window.location.href=`/registration-success?event=${encodeURIComponent(document.querySelector('#eventInfo strong')?.textContent||'CAMFED event')}&returnUrl=${encodeURIComponent(window.location.pathname)}`; return;}catch(err){message.className='message error';message.textContent=err.message;}finally{if(submitBtn.textContent!=='Registration Closed'){submitBtn.disabled=false;submitBtn.textContent='Submit Registration';}}
 });
 </script>
 </body></html>

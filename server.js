@@ -417,10 +417,17 @@ app.post('/api/attendees', async (req, res) => {
   // Record when the submission reached the server, before image uploads or database work.
   const submittedAt = new Date().toISOString();
   const b = req.body;
+  const clientSubmissionId = String(b.submissionId || '');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientSubmissionId)) return res.status(400).json({ error: 'Invalid registration retry key.' });
   const required = ['fullName','emailAddress','gender','designation','organisation','phoneNumber','nrcNumber','district','mobileRegisteredName','signature','livePhoto'];
   if (required.some(k => !String(b[k] || '').trim())) return res.status(400).json({ error: 'Please complete all required fields.' });
   const event = b.eventSlug ? await findEventBySlug(b.eventSlug) : await db.getLatestEvent();
   if (!event) return res.status(400).json({ error: 'No event is available for registration.' });
+  const savedSubmission = await db.getAttendeeBySubmissionId(clientSubmissionId);
+  if (savedSubmission) {
+    if (Number(savedSubmission.event_id) !== Number(event.id)) return res.status(409).json({ error: 'Registration retry key does not match this event.' });
+    return res.status(200).json({ message:'Registration successful.', id:savedSubmission.id, confirmationToken:savedSubmission.confirmation_token });
+  }
   if (isRegistrationExpired(event)) return res.status(410).json({ error: 'Registration for this event has expired. Please contact the event administrator.' });
   const phone = String(b.phoneNumber).trim();
   const email = String(b.emailAddress).trim();
@@ -461,14 +468,21 @@ app.post('/api/attendees', async (req, res) => {
   }
   let attendee;
   try {
-    attendee = await db.createAttendee({ full_name:String(b.fullName).trim(), email_address:email, gender:String(b.gender).trim(), designation:String(b.designation).trim(), organisation:String(b.organisation).trim(), phone_number:phone, nrc_number:nrc, district:String(b.district).trim(), mobile_registered_name:String(b.mobileRegisteredName).trim(), signature_file:signatureFile, photo_file:photoFile, event_id:event.id, latitude, longitude, gps_accuracy_m:Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, gps_captured_at:b.locationCapturedAt ? String(b.locationCapturedAt).slice(0, 40) : null, confirmation_token:confirmationToken, created_at:submittedAt });
+    attendee = await db.createAttendee({ full_name:String(b.fullName).trim(), email_address:email, gender:String(b.gender).trim(), designation:String(b.designation).trim(), organisation:String(b.organisation).trim(), phone_number:phone, nrc_number:nrc, district:String(b.district).trim(), mobile_registered_name:String(b.mobileRegisteredName).trim(), signature_file:signatureFile, photo_file:photoFile, event_id:event.id, latitude, longitude, gps_accuracy_m:Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, gps_captured_at:b.locationCapturedAt ? String(b.locationCapturedAt).slice(0, 40) : null, confirmation_token:confirmationToken, client_submission_id:clientSubmissionId, created_at:submittedAt });
     invalidateEventCaches(event.province);
   } catch (e) {
     console.error('Could not save attendee registration:', e);
     for (const filename of [signatureFile, photoFile]) {
       await removeStoredImage(filename).catch(() => {});
     }
-    if (e.code === '23505') return res.status(409).json({ error: 'This phone number or NRC number is already registered for this event.' });
+    if (e.code === '23505') {
+      const savedSubmission = await db.getAttendeeBySubmissionId(clientSubmissionId).catch(() => null);
+      if (savedSubmission && Number(savedSubmission.event_id) === Number(event.id)) {
+        invalidateEventCaches(event.province);
+        return res.status(200).json({ message:'Registration successful.', id:savedSubmission.id, confirmationToken:savedSubmission.confirmation_token });
+      }
+      return res.status(409).json({ error: 'This phone number or NRC number is already registered for this event.' });
+    }
     return res.status(500).json({ error: 'Registration could not be saved to the database. Please try again.' });
   }
   res.status(201).json({ message:'Registration successful.', id: attendee.id, confirmationToken });
