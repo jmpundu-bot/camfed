@@ -33,23 +33,36 @@
     const form = document.getElementById('userLoginForm');
     const message = document.getElementById('loginMessage');
     const submit = form.querySelector('button[type="submit"]');
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function requestLogin(payload) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        try {
+          const response = await fetch('/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal });
+          const result = await response.json().catch(() => ({}));
+          if (response.status >= 500 && attempt < 2) throw new Error('Temporary server error. Retrying…');
+          if (!response.ok) throw new Error(result.error || 'Login failed.');
+          return;
+        } catch (error) {
+          if (error.name !== 'AbortError' && error.message !== 'Failed to fetch' && !error.message.startsWith('Temporary server error')) throw error;
+          if (attempt === 2) throw new Error('Could not reach the server. Check your connection and try again.');
+          message.textContent = 'Connection is slow. Retrying sign in…';
+          await wait(800 * (attempt + 1));
+        } finally { clearTimeout(timeout); }
+      }
+    }
     form.addEventListener('submit', async event => {
       event.preventDefault();
       message.className = 'message';
       message.textContent = '';
       submit.disabled = true;
       try {
-        const response = await fetch('/api/user/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: document.getElementById('username').value.trim(),
-            password: document.getElementById('password').value,
-            province: document.getElementById('province').value
-          })
+        await requestLogin({
+          username: document.getElementById('username').value.trim(),
+          password: document.getElementById('password').value,
+          province: document.getElementById('province').value
         });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'Login failed.');
         window.location.assign('/user/dashboard');
       } catch (error) {
         message.className = 'message error';
