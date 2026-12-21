@@ -449,7 +449,7 @@ app.post('/api/attendees', async (req, res) => {
   const hasValidGps = Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
   if (!hasValidGps) return res.status(400).json({ error: 'GPS location is required. Registration is blocked until location permission is granted and valid coordinates are available. No attendee details have been saved.' });
   const capturedAt = Date.parse(String(b.locationCapturedAt || ''));
-  if (!Number.isFinite(accuracy) || accuracy < 0 || !Number.isFinite(capturedAt) || Math.abs(Date.now() - capturedAt) > 5 * 60 * 1000) return res.status(400).json({ error: 'A fresh GPS capture with valid accuracy is required. Please allow location access and try again.' });
+  if (!Number.isFinite(accuracy) || accuracy < 0 || !Number.isFinite(capturedAt) || Math.abs(Date.now() - capturedAt) > 5 * 60 * 1000) return res.status(400).json({ error: 'A fresh location reading with valid reported accuracy is required. Please allow location access and try again.' });
   const confirmationToken = crypto.randomBytes(32).toString('hex');
   const uploadId = crypto.randomUUID();
   let signatureFile;

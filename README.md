@@ -41,7 +41,7 @@ Administrators can choose the registration link validity in whole hours when cre
 
 ## GPS location capture
 
-The attendee registration form requests browser location permission when the attendee submits the form. If permission is granted, latitude, longitude, estimated accuracy, and capture timestamp are saved with the attendance record. Admins can view coordinates and open the location in Google Maps from the attendee list. If permission is denied or the device cannot provide a location, registration can still continue and the record will show that GPS was not captured.
+The attendee registration form requests browser location permission when the attendee submits the form. It watches successive high-accuracy readings for up to 30 seconds and saves the most accurate fresh reading received during that period. There is no metre-based accuracy cutoff; the device-reported accuracy is stored with the coordinates so administrators can interpret the estimate. Latitude, longitude, reported accuracy, and capture timestamp are saved with the attendance record. Admins can view coordinates and open the location in Google Maps from the attendee list. Browser accuracy is an estimate and depends on device hardware, reception, and surroundings.
 
 Browser geolocation requires a secure context (HTTPS on a deployed website; localhost is also permitted during local development). Explain the location collection to attendees and restrict access to attendee coordinates to authorised administrators.
 
